@@ -111,7 +111,7 @@ th{color:var(--muted);font-weight:600;font-size:12.5px}tr:last-child td{border-b
 .cal-day{aspect-ratio:1/1;border-radius:12px;border:1.5px solid var(--line);background:var(--field);font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;touch-action:manipulation;position:relative}
 .cal-day.empty-day{border:0;background:none;cursor:default}
 .cal-day.present{background:#127a56;color:#fff;border-color:#0e6345}.cal-day.absent{background:#d63638;color:#fff;border-color:#b5282a}
-.cal-day.holiday{background:var(--line);color:var(--muted)}.cal-day.cl-day{background:var(--amber-soft);color:var(--amber);border-color:var(--amber)}
+.cal-day.holiday{background:var(--line);color:var(--muted)}.cal-day.holiday-reason{background:#f97316;color:#fff;border-color:#ea580c}.cal-day.cl-day{background:var(--amber-soft);color:var(--amber);border-color:var(--amber)}
 .cal-day.half-day{background:var(--blue-soft);color:var(--blue);border-color:var(--blue)}
 .att-pop-btn.hd{background:var(--blue-soft);color:var(--blue);border-color:var(--blue)}
 .cal-day.is-today{outline:2.5px solid var(--gold);outline-offset:1px}
@@ -424,15 +424,14 @@ body.locked-ui #saveSchCalBtn {
       <div class="lbl" id="heroMonthLbl">Remaining this month</div>
       <div class="big" id="homeBalance">₹0</div>
       <div class="split"><i class="c1" id="sCash"></i><i class="c2" id="sUpi"></i><i class="c3" id="sBank"></i></div>
-      <div class="acc">
+      <div class="acc" style="grid-template-columns:repeat(2,1fr)">
         <div><u class="c1"></u>Cash<b id="hCash">₹0</b></div>
-        <div><u class="c2"></u>UPI<b id="hUpi">₹0</b></div>
-        <div><u class="c3"></u>Bank<b id="hBank">₹0</b></div>
+        <div><u class="c3"></u>Bank / UPI<b id="hBank">₹0</b></div>
       </div>
     </div>
-    <div class="month" style="cursor:pointer" onclick="openMonthDetail()">
-      <div><small id="monthCardName">December 2026 • Income</small><b class="green" id="monthIn">₹0</b></div>
-      <div><small>Expense • Tap for details ›</small><b class="red" id="monthOut">₹0</b></div>
+    <div class="month" style="cursor:pointer">
+      <div onclick="openMonthDetail(null, 'income')"><small id="monthCardName">December 2026 • Income</small><b class="green" id="monthIn">₹0</b></div>
+      <div onclick="openMonthDetail(null, 'expense')"><small>Expense • Tap for details ›</small><b class="red" id="monthOut">₹0</b></div>
     </div>
    
      
@@ -468,10 +467,14 @@ body.locked-ui #saveSchCalBtn {
         <div class="kicker">Net Remaining (Bacha Hua Paisa)</div>
         <div class="amount" id="mdNet">₹0</div>
       </div>
-      <h3>Income Kahan Se Aaya</h3>
-      <div id="mdIncList"></div>
-      <h3>Expense Kahan Kharch Hua</h3>
-      <div id="mdExpList"></div>
+      <div id="mdIncSection">
+        <h3>Income Kahan Se Aaya</h3>
+        <div id="mdIncList"></div>
+      </div>
+      <div id="mdExpSection">
+        <h3>Expense Kahan Kharch Hua</h3>
+        <div id="mdExpList"></div>
+      </div>
     </div>
   </section>
  
@@ -519,7 +522,8 @@ body.locked-ui #saveSchCalBtn {
             <select id="type">
               <option value="income">Income (+)</option>
               <option value="expense">Expense (-)</option>
-              <option value="transfer">Account Transfer (⇄)</option>
+              <option value="transfer">Transfer (⇄)</option>
+              <option value="udhar">Udhar (Diya / Liya)</option>
             </select>
           </div>
           <div>
@@ -534,14 +538,40 @@ body.locked-ui #saveSchCalBtn {
           </div>
           <div>
             <label id="accountLabel">Account</label>
-            <select id="account"><option>UPI</option><option>Cash</option><option>Bank</option></select>
+            <select id="account"><option value="Bank">Bank / UPI</option><option value="Cash">Cash</option></select>
           </div>
         </div>
-        <div class="row hide" id="transferRow">
-          <div>
-            <label>Transfer To Account</label>
-            <select id="toAccount"><option>Cash</option><option>Bank</option><option>UPI</option></select>
+        <!-- Udhar Type (Sirf Udhar select karne par dikhega) -->
+        <div class="subbox hide" id="udharModeBox" style="padding:10px;margin-bottom:10px">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <button type="button" id="btnLent" class="primary" style="margin:0;min-height:40px;padding:8px" onclick="setUdharMode('lent')">Lent (Diya)</button>
+            <button type="button" id="btnBorrow" class="secondary" style="margin:0;min-height:40px;padding:8px" onclick="setUdharMode('borrow')">Borrowing (Liya)</button>
           </div>
+        </div>
+
+        <!-- Compact FROM => TO Switch Box (Transfer & Udhar dono ke liye) -->
+        <div class="subbox hide" id="transferRow" style="padding:10px 12px;margin-bottom:12px">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <div>
+              <label id="fromLabel" style="margin:0 0 3px;font-size:12px">FROM</label>
+              <input id="fromParty" placeholder="Aapka naam" style="min-height:40px;padding:8px 11px;font-size:14.5px">
+            </div>
+
+            <div style="display:flex;align-items:center;gap:10px">
+              <div style="flex:1;height:1px;background:var(--line)"></div>
+              <button type="button" id="swapPartyBtn" title="Switch FROM / TO"
+                style="height:34px;padding:0 16px;border-radius:20px;border:1.5px solid var(--accent);background:var(--soft);color:var(--accent);font-size:14px;font-weight:800;cursor:pointer;margin:0">
+                ⇅ Switch (FROM / TO)
+              </button>
+              <div style="flex:1;height:1px;background:var(--line)"></div>
+            </div>
+
+            <div>
+              <label id="toLabel" style="margin:0 0 3px;font-size:12px">TO</label>
+              <input id="toParty" placeholder="Uska naam likhein" style="min-height:40px;padding:8px 11px;font-size:14.5px">
+            </div>
+          </div>
+          <div class="muted" id="udharDirHint" style="margin-top:8px;font-size:12px;font-weight:600;color:var(--accent)"></div>
         </div>
         <div class="row">
           <div>
@@ -1132,14 +1162,28 @@ body.locked-ui #saveSchCalBtn {
       </div>
       <button class="primary" id="saveSchCalBtn" style="margin-top:8px">Save School Attendance</button>
     </div>
+
+    <div style="margin:14px 2px 6px;font-size:12px;font-weight:800;color:var(--muted);letter-spacing:.6px;text-transform:uppercase" id="calReasonHead">HOLIDAYS & LEAVES</div>
+    <div class="card" style="padding:6px 14px">
+      <div id="calReasonList"></div>
+    </div>
   </section>
    <!-- TAP & HOLD POPUP FOR HOLIDAY / CL -->
   <div class="att-pop-overlay" id="attHoldModal" onclick="if(event.target===this)closeAttHold()">
     <div class="att-pop-box">
       <h4 id="attHoldDateTitle">Select Status</h4>
-      <button class="att-pop-btn hol" onclick="setHoldStatus('H')">Holiday (Chhutti)</button>
+
+      <div class="subbox" style="padding:10px;margin-bottom:10px;text-align:left">
+        <label style="margin:0 0 4px;font-size:12px">Reason (Holiday / CL / Absent / Half Day)</label>
+        <input id="holReasonInput" placeholder="e.g. Diwali, Fever, Personal Work" style="min-height:38px;padding:6px 10px;font-size:13.5px">
+        <label style="margin:8px 0 4px;font-size:12px">End Date (Lambi chhutti ke liye - Optional)</label>
+        <input type="date" id="holEndDate" style="min-height:38px;padding:6px 10px;font-size:13.5px">
+        <button class="att-pop-btn" style="margin:8px 0 0;background:#f97316;color:#fff;border-color:#ea580c;padding:9px" onclick="setHolidayWithReason()">Save Holiday (Orange)</button>
+      </div>
+
       <button class="att-pop-btn hd" onclick="setHoldStatus('HD')">Half Day (½ Din)</button>
       <button class="att-pop-btn cl" onclick="setHoldStatus('CL')">Casual Leave (CL)</button>
+      <button class="att-pop-btn" style="background:var(--red-soft);color:var(--red);border-color:var(--red)" onclick="setHoldStatus('AB')">Absent (with Reason)</button>
       <button class="att-pop-btn clr" onclick="setHoldStatus('')">Clear / Reset</button>
       <button class="att-pop-btn" style="margin-bottom:0;background:transparent" onclick="closeAttHold()">Cancel</button>
     </div>
@@ -1626,21 +1670,142 @@ window.addEventListener('popstate', e => {
   if (el) el.value = id.toLowerCase().includes('month') ? monthNow() : today();
 });
 
+let isMeSender = true; // true = Main (FROM) -> Dusra (TO) | false = Dusra (FROM) -> Main (TO)
+let udharMode = 'lent'; // 'lent' = Udhar Diya | 'borrow' = Udhar Liya
+
+function getMyName() {
+  const prof = JSON.parse(localStorage.getItem('mmUserProfile') || 'null');
+  return (prof?.name || db.config?.teacherName || 'Tushar').trim();
+}
+
+window.setUdharMode = mode => {
+  udharMode = mode;
+  document.getElementById('btnLent').className = mode === 'lent' ? 'primary' : 'secondary';
+  document.getElementById('btnBorrow').className = mode === 'borrow' ? 'primary' : 'secondary';
+
+  const myName = getMyName();
+  const fromEl = document.getElementById('fromParty');
+  const toEl = document.getElementById('toParty');
+
+  if (mode === 'lent') {
+    isMeSender = true;
+    fromEl.value = myName;
+    toEl.value = (toEl.value === myName) ? '' : toEl.value;
+  } else {
+    isMeSender = false;
+    toEl.value = myName;
+    fromEl.value = (fromEl.value === myName) ? '' : fromEl.value;
+  }
+  updatePartyHint();
+};
+
+function updatePartyHint() {
+  const t = val('type');
+  const fromLbl = document.getElementById('fromLabel');
+  const toLbl = document.getElementById('toLabel');
+  const hint = document.getElementById('udharDirHint');
+  if (!hint) return;
+
+  if (isMeSender) {
+    fromLbl.textContent = 'FROM (Aapne diya / bheja)';
+    toLbl.textContent = 'TO (Jisko diya / bheja)';
+  } else {
+    fromLbl.textContent = 'FROM (Jisne diya / bheja)';
+    toLbl.textContent = 'TO (Aapko mila)';
+  }
+
+  if (t === 'udhar') {
+    hint.textContent = udharMode === 'lent'
+      ? 'Lent (Udhar Diya) — Paisa aapke account se katega'
+      : 'Borrowing (Udhar Liya) — Paisa aapke account mein judega';
+  } else if (t === 'transfer') {
+    hint.textContent = isMeSender
+      ? 'Bheja — Paisa aapke account se katega'
+      : 'Mila — Paisa aapke account mein judega';
+  } else {
+    hint.textContent = '';
+  }
+}
+
+ const CAT_OPTIONS = {
+  income: ['Personal Income', 'Other Income', 'Gift / Bonus', 'Refund'],
+  expense: ['Personal Expense', 'Family Expense', 'Recharge / Bill', 'Food', 'Education', 'Travel', 'Health', 'Shopping', 'Other']
+};
+
+function updateCategoryOptions(t) {
+  const catSel = document.getElementById('category');
+  if (!catSel) return;
+  const catWrap = catSel.parentElement;
+  if (t === 'transfer' || t === 'udhar') {
+    catWrap.classList.add('hide');
+    return;
+  }
+  catWrap.classList.remove('hide');
+  const list = CAT_OPTIONS[t] || CAT_OPTIONS.expense;
+  catSel.innerHTML = list.map(c => `<option>${c}</option>`).join('');
+}
+
 document.getElementById('type').onchange = e => {
-  document.getElementById('transferRow').classList.toggle('hide', e.target.value !== 'transfer');
-  document.getElementById('accountLabel').textContent = e.target.value === 'transfer' ? 'From Account' : 'Account';
+   updateCategoryOptions(e.target.value);
+
+  const t = e.target.value;
+  const showBox = (t === 'transfer' || t === 'udhar');
+  document.getElementById('transferRow').classList.toggle('hide', !showBox);
+  document.getElementById('udharModeBox').classList.toggle('hide', t !== 'udhar');
+  document.getElementById('accountLabel').textContent = 'Account (UPI / Bank / Cash)';
+  if (t === 'udhar') {
+    setUdharMode('lent');
+  } else if (t === 'transfer') {
+    isMeSender = true;
+    document.getElementById('fromParty').value = getMyName();
+    document.getElementById('toParty').value = '';
+    updatePartyHint();
+  }
+};
+
+document.getElementById('swapPartyBtn').onclick = () => {
+  const fromEl = document.getElementById('fromParty');
+  const toEl = document.getElementById('toParty');
+  const temp = fromEl.value;
+  fromEl.value = toEl.value;
+  toEl.value = temp;
+  isMeSender = !isMeSender;
+
+  // Udhar mein arrow switch karne par Lent/Borrowing button bhi auto-sync hoga
+  if (val('type') === 'udhar') {
+    udharMode = isMeSender ? 'lent' : 'borrow';
+    document.getElementById('btnLent').className = udharMode === 'lent' ? 'primary' : 'secondary';
+    document.getElementById('btnBorrow').className = udharMode === 'borrow' ? 'primary' : 'secondary';
+  }
+  updatePartyHint();
 };
 
 // Save Transaction
 document.getElementById('txForm').onsubmit = e => {
   e.preventDefault();
-  const type = val('type'), amount = val('amount'), account = val('account'), to = val('toAccount');
-  if (type === 'transfer' && account === to) return toast('From aur To account alag rakhein');
-  addTx(type, amount, account, val('category'), val('note'), val('txDate'), type === 'transfer' ? { to } : {});
+  const type = val('type'), amount = val('amount'), account = val('account');
+  let finalType = type;
+  let note = val('note').trim();
+  let cat = val('category');
+
+  if (type === 'transfer' || type === 'udhar') {
+    const fromP = val('fromParty').trim();
+    const toP = val('toParty').trim();
+    if (!fromP || !toP) return toast('FROM aur TO dono mein naam likhein');
+
+    // Agar aap bhej rahe hain (FROM = aap) to paisa katega (expense), warna judega (income)
+    finalType = isMeSender ? 'expense' : 'income';
+    const tag = type === 'udhar' ? (isMeSender ? 'Udhar Diya' : 'Udhar Liya') : 'Transfer';
+    cat = tag;
+    note = `${fromP} => ${toP}${note ? ' • ' + note : ''}`;
+  }
+
+  addTx(finalType, amount, account, cat, note, val('txDate'));
   save();
   e.target.reset();
   document.getElementById('txDate').value = today();
   document.getElementById('transferRow').classList.add('hide');
+  document.getElementById('udharModeBox').classList.add('hide');
   toast('Transaction saved!');
 };
 
@@ -1748,9 +1913,13 @@ window.openTuitionBatchDetails = batchName => {
 
  window.activeMdMonth = '';
 
-window.openMonthDetail = (ym = null) => {
+window.openMonthDetail = (ym = null, mode = 'all') => {
   const m = ym || monthNow();
   window.activeMdMonth = m;
+  const incSec = document.getElementById('mdIncSection');
+  const expSec = document.getElementById('mdExpSection');
+  if (incSec) incSec.classList.toggle('hide', mode === 'expense');
+  if (expSec) expSec.classList.toggle('hide', mode === 'income');
   const picker = document.getElementById('mdMonthPicker');
   if (picker) picker.value = m;
   set('mdTitle', formatMonthName(m));
@@ -2717,12 +2886,16 @@ document.getElementById('resetBtn').onclick = () => {
 };
 
 // ===== SCHOOL CALENDAR (1 Tap=P, Double Tap=AB, Tap & Hold=Holiday/CL Popup) =====
-let draftSch = {}, clickTimer = null, holdTimer = null, isHoldTriggered = false, activeHoldDate = '';
+let draftSch = {}, draftReasons = {}, clickTimer = null, holdTimer = null, isHoldTriggered = false, activeHoldDate = '';
 
 function loadDraftFromDB() {
   const m = val('calSchMonth');
   draftSch = {};
-  db.schAtt.filter(x => x.month === m).forEach(x => { draftSch[x.date] = x.status; });
+  draftReasons = {};
+  db.schAtt.filter(x => x.month === m).forEach(x => {
+    draftSch[x.date] = x.status;
+    if (x.reason) draftReasons[x.date] = x.reason;
+  });
 }
 
 function renderCal() {
@@ -2742,9 +2915,16 @@ function renderCal() {
     const dt = `${m}-${String(d).padStart(2, '0')}`;
     const isSun = new Date(yr, mo - 1, d).getDay() === 0;
     const st = draftSch[dt];
-    const cls = st === 'P' ? 'present' : st === 'AB' ? 'absent' : st === 'HD' ? 'half-day' : st === 'CL' ? 'cl-day' : (st === 'H' || isSun) ? 'holiday' : '';
+    const hasReason = !!(draftReasons[dt] && st === 'H');
+    const cls = st === 'P' ? 'present'
+      : st === 'AB' ? 'absent'
+      : st === 'HD' ? 'half-day'
+      : st === 'CL' ? 'cl-day'
+      : hasReason ? 'holiday-reason'
+      : (st === 'H' || isSun) ? 'holiday' : '';
     const todayCls = dt === todayStr ? 'is-today' : '';
-    html += `<div class="cal-day ${cls} ${todayCls}"
+    const titleAttr = hasReason ? `title="${esc(draftReasons[dt])}"` : '';
+    html += `<div class="cal-day ${cls} ${todayCls}" ${titleAttr}
       onpointerdown="startHold('${dt}')"
       onpointerup="endHold('${dt}', event)"
       onpointercancel="cancelHold()"
@@ -2752,6 +2932,8 @@ function renderCal() {
       oncontextmenu="return false">${d}</div>`;
   }
   grid.innerHTML = html;
+     renderCalReasonList();
+
 }
 
 window.startHold = dt => {
@@ -2760,10 +2942,36 @@ window.startHold = dt => {
   holdTimer = setTimeout(() => {
     isHoldTriggered = true;
     activeHoldDate = dt;
-    set('attHoldDateTitle', `Date: ${dt}`);
+    set('attHoldDateTitle', `Date: ${fmtDate(dt)}`);
+    document.getElementById('holReasonInput').value = draftReasons[dt] || '';
+    document.getElementById('holEndDate').value = '';
     document.getElementById('attHoldModal').classList.add('open');
     if (navigator.vibrate) navigator.vibrate(30);
   }, 450);
+};
+
+window.setHolidayWithReason = () => {
+  if (!activeHoldDate) return;
+  const reason = (val('holReasonInput') || '').trim();
+  const endDate = val('holEndDate') || activeHoldDate;
+
+  const start = new Date(activeHoldDate + 'T00:00:00');
+  const end = new Date(endDate + 'T00:00:00');
+  if (end < start) return toast('End Date Start Date se pehle nahi ho sakti');
+
+  const cur = new Date(start);
+  let count = 0;
+  while (cur <= end && count < 60) {
+    const dt = cur.getFullYear() + '-' + String(cur.getMonth() + 1).padStart(2, '0') + '-' + String(cur.getDate()).padStart(2, '0');
+    draftSch[dt] = 'H';
+    if (reason) draftReasons[dt] = reason;
+    else delete draftReasons[dt];
+    cur.setDate(cur.getDate() + 1);
+    count++;
+  }
+  closeAttHold();
+  renderCal();
+  toast(count > 1 ? `${count} din ki Holiday mark ho gayi!` : 'Holiday saved!');
 };
 
 window.cancelHold = () => clearTimeout(holdTimer);
@@ -2803,10 +3011,76 @@ window.endHold = (dt, e) => {
 };
 
 
+function renderCalReasonList() {
+  const wrap = document.getElementById('calReasonList');
+  const head = document.getElementById('calReasonHead');
+  if (!wrap) return;
+  const m = val('calSchMonth') || monthNow();
+  if (head) head.textContent = `HOLIDAYS & LEAVES IN ${formatMonthName(m).split(' ')[0].toUpperCase()}`;
+
+  const entries = Object.entries(draftSch)
+    .filter(([dt, st]) => dt.startsWith(m) && ['H', 'CL', 'AB', 'HD'].includes(st))
+    .sort((a, b) => a[0].localeCompare(b[0]));
+
+  if (!entries.length) {
+    wrap.innerHTML = '<div class="empty" style="padding:14px">Is mahine koi chhutti ya leave mark nahi hai.</div>';
+    return;
+  }
+
+  // Lagatar (consecutive) same status & same reason wale dino ko ek group mein jodein (e.g. 16 Oct – 22 Oct)
+  const grouped = [];
+  entries.forEach(([dt, st]) => {
+    const rsn = draftReasons[dt] || '';
+    const prev = grouped[grouped.length - 1];
+    if (prev && prev.st === st && prev.rsn === rsn) {
+      const prevD = new Date(prev.end + 'T00:00:00');
+      const curD = new Date(dt + 'T00:00:00');
+      const diffDays = Math.round((curD - prevD) / 86400000);
+      if (diffDays === 1) {
+        prev.end = dt;
+        return;
+      }
+    }
+    grouped.push({ start: dt, end: dt, st, rsn });
+  });
+
+  const styleMap = {
+    H: { txt: 'Holiday', bg: '#ffedd5', col: '#ea580c', icon: '☀' },
+    CL: { txt: 'Casual Leave', bg: 'var(--amber-soft)', col: 'var(--amber)', icon: '★' },
+    AB: { txt: 'Absent', bg: 'var(--red-soft)', col: 'var(--red)', icon: '!' },
+    HD: { txt: 'Half Day', bg: 'var(--blue-soft)', col: 'var(--blue)', icon: '½' }
+  };
+
+  const fmtShort = dStr => new Date(dStr + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const fmtFull = dStr => new Date(dStr + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' });
+
+  wrap.innerHTML = grouped.map((g, i) => {
+    const info = styleMap[g.st];
+    const title = g.rsn || info.txt;
+    const dateLine = (g.start === g.end) ? fmtFull(g.start) : `${fmtShort(g.start)} – ${fmtShort(g.end)}`;
+    const borderTop = i > 0 ? 'border-top:1px solid var(--line);' : '';
+    return `<div style="display:flex;align-items:center;gap:14px;padding:13px 2px;${borderTop}">
+      <div style="width:42px;height:42px;border-radius:12px;background:${info.bg};color:${info.col};display:grid;place-items:center;font-size:19px;font-weight:800;flex:none">${info.icon}</div>
+      <div style="flex:1;min-width:0">
+        <b style="display:block;font-size:15.5px;color:var(--ink)">${esc(title)}</b>
+        <span style="display:block;font-size:13px;color:var(--muted);margin-top:2px">${esc(dateLine)}</span>
+      </div>
+      ${g.st !== 'H' ? `<span class="pill" style="background:${info.bg};color:${info.col}">${info.txt}</span>` : ''}
+    </div>`;
+  }).join('');
+}
+
 window.setHoldStatus = st => {
   if (!activeHoldDate) return;
-  if (!st) delete draftSch[activeHoldDate];
-  else draftSch[activeHoldDate] = st;
+  const reason = (val('holReasonInput') || '').trim();
+  if (!st) {
+    delete draftSch[activeHoldDate];
+    delete draftReasons[activeHoldDate];
+  } else {
+    draftSch[activeHoldDate] = st;
+    if (reason) draftReasons[activeHoldDate] = reason;
+    else delete draftReasons[activeHoldDate];
+  }
   closeAttHold();
   renderCal();
 };
@@ -2820,9 +3094,14 @@ document.getElementById('calSchMonth').onchange = () => { loadDraftFromDB(); ren
 
 document.getElementById('saveSchCalBtn').onclick = () => {
   const m = val('calSchMonth');
-  db.schAtt = db.schAtt.filter(x => x.month !== m);
+  const touchedMonths = new Set([m, ...Object.keys(draftSch).map(d => d.slice(0, 7))]);
+  db.schAtt = db.schAtt.filter(x => !touchedMonths.has(x.month));
   Object.entries(draftSch).forEach(([dt, st]) => {
-    if (['P', 'AB', 'H', 'CL', 'HD'].includes(st)) db.schAtt.push({ id: Date.now() + Math.random(), date: dt, month: m, status: st });
+    if (['P', 'AB', 'H', 'CL', 'HD'].includes(st)) {
+      const rec = { id: Date.now() + Math.random(), date: dt, month: dt.slice(0, 7), status: st };
+      if (['H', 'CL', 'AB', 'HD'].includes(st) && draftReasons[dt]) rec.reason = draftReasons[dt];
+      db.schAtt.push(rec);
+    }
   });
 
   const st = getMonthSalaryStats(m);
@@ -2983,6 +3262,7 @@ window.downloadSalaryPDF = () => {
 };
 
 loadDraftFromDB();
+updateCategoryOptions(val('type'));
 render();
 refreshAddSalaryForm();
 document.getElementById('runReport').click();
