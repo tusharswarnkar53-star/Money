@@ -1398,6 +1398,7 @@ window.handleSignUp = async () => {
     cloudRef = firebase.database().ref('users/' + activeUser + '/moneyManagerData');
     db = fresh();
     db.config.teacherName = name;
+    db.autoDueLog = { school: { [monthNow()]: true }, tuition: { [monthNow()]: true } };
     await cloudRef.set(db);
     localStorage.setItem(KEY, JSON.stringify(db));
 
@@ -1556,6 +1557,7 @@ function fresh() {
     tx: [], fees: [], salary: [],
     schAtt: [],
     djMembers: [], djLogs: [],
+    autoDueLog: { school: {}, tuition: {} },
     config: { schoolName: 'Al Sufiaan English School', teacherName: 'Tushar Kumar Swarnkar', baseSalary: 5500, pin: '' }
   };
 }
@@ -1564,6 +1566,9 @@ function normalizeDb(d) {
   ['tx', 'fees', 'salary', 'schAtt', 'djMembers', 'djLogs'].forEach(k => { if (!Array.isArray(d[k])) d[k] = []; });
   if (!d.balances || typeof d.balances !== 'object') d.balances = { Cash: 0, Bank: 0, UPI: 0 };
   ['Cash', 'Bank', 'UPI'].forEach(a => { if (d.balances[a] == null) d.balances[a] = 0; });
+  if (!d.autoDueLog || typeof d.autoDueLog !== 'object') d.autoDueLog = { school: {}, tuition: {} };
+  if (!d.autoDueLog.school || typeof d.autoDueLog.school !== 'object') d.autoDueLog.school = {};
+  if (!d.autoDueLog.tuition || typeof d.autoDueLog.tuition !== 'object') d.autoDueLog.tuition = {};
   if (!d.config || typeof d.config !== 'object') d.config = { schoolName: 'Al Sufiaan English School', teacherName: 'Tushar Kumar Swarnkar', baseSalary: 5500, pin: '' };
   d.tx.forEach(x => { if (!x.source) x.source = x.category === 'Tuition' ? 'tuition' : x.category === 'School Salary' ? 'school' : 'personal'; });
   return d;
@@ -1581,6 +1586,127 @@ function save() {
   render();
 }
 
+const AUTO_DUE_START_MONTH = '2027-01'; // 1 January 2027 se automatic due shuru hoga
+let cloudLoaded = false;
+
+function runAutoDue() {
+  const curMonth = monthNow();
+  if (curMonth < AUTO_DUE_START_MONTH) return false;
+
+  if (!db.autoDueLog || typeof db.autoDueLog !== 'object') db.autoDueLog = { school: {}, tuition: {} };
+  if (!db.autoDueLog.school || typeof db.autoDueLog.school !== 'object') db.autoDueLog.school = {};
+  if (!db.autoDueLog.tuition || typeof db.autoDueLog.tuition !== 'object') db.autoDueLog.tuition = {};
+
+  let changed = false;
+  let seq = 0;
+  let m = AUTO_DUE_START_MONTH;
+  let safety = 0;
+
+  while (m <= curMonth && safety < 36) {
+    const prevM = addMonthsYM(m, -1);
+
+    // 1. School Salary Auto-Due (pichhle mahine ki salary, 1 tarik ko Pending)
+    if (!db.autoDueLog.school[m]) {
+      const existing = db.salary.find(x => x.month === prevM);
+      const st = getMonthSalaryStats(prevM);
+
+      if (!existing && st.base > 0) {
+        db.salary.unshift({
+          id: Date.now() + (++seq),
+          month: prevM,
+          base: st.base,
+          clUsed: st.cl,
+          abDays: st.absent,
+          clEarned: st.earnedCL,
+          clBalance: st.closingCL,
+          expected: st.expected,
+          received: 0,
+          status: 'pending',
+          account: 'Bank',
+          date: '',
+          autoDue: true
+        });
+        db.salary.sort((a, b) => b.month.localeCompare(a.month));
+      } else if (existing && existing.status !== 'received') {
+        if (!Number(existing.base)) existing.base = st.base;
+        existing.clUsed = st.cl;
+        existing.abDays = st.absent;
+        existing.clEarned = st.earnedCL;
+        existing.clBalance = st.closingCL;
+        existing.expected = st.expected;
+      }
+      db.autoDueLog.school[m] = true;
+      changed = true;
+    }
+
+    // 2. Tuition Fee Auto-Due (prevM - m ka bill, 1 tarik ko Pending)
+    if (!db.autoDueLog.tuition[m]) {
+      const groups = getTuitionGroups();
+      const periodLabel = `${formatMonthName(prevM)} - ${formatMonthName(m)}`;
+
+      Object.entries(groups).forEach(([batchName, students]) => {
+        if (!Array.isArray(students)) return;
+        students.forEach(stu => {
+          const feeAmt = Number(stu.fee || 0);
+          if (!stu.name || feeAmt <= 0) return;
+
+          const alreadyCovered = db.fees.some(f => {
+            if (f.group !== batchName || f.name !== stu.name) return false;
+            if (f.fromMonth && f.toMonth) {
+              return f.fromMonth < m && prevM < f.toMonth;
+            }
+            return String(f.month || '').includes(formatMonthName(prevM)) &&
+                   String(f.month || '').includes(formatMonthName(m));
+          });
+
+          if (!alreadyCovered) {
+            db.fees.unshift({
+              id: Date.now() + (++seq),
+              group: batchName,
+              name: stu.name,
+              parent: stu.parent || '',
+              monthlyFee: feeAmt,
+              monthsCount: 1,
+              fromMonth: prevM,
+              toMonth: m,
+              month: periodLabel,
+              expected: feeAmt,
+              paid: 0,
+              advance: 0,
+              due: feeAmt,
+              payments: [],
+              note: 'Auto Due (1st)',
+              account: '',
+              date: '',
+              autoDue: true
+            });
+          }
+        });
+      });
+
+      db.autoDueLog.tuition[m] = true;
+      changed = true;
+    }
+
+    m = addMonthsYM(m, 1);
+    safety++;
+  }
+
+  if (changed) {
+    save();
+    toast('Naye mahine ka auto-due update ho gaya!');
+  }
+  return changed;
+}
+
+// App background se wapas khulne ya midnight ke baad auto-check
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && activeUser && cloudLoaded) runAutoDue();
+});
+setInterval(() => {
+  if (activeUser && cloudLoaded) runAutoDue();
+}, 60 * 60 * 1000);
+
 function startCloudListener() {
   if (!cloudRef) return;
   cloudRef.on('value', snap => {
@@ -1592,8 +1718,10 @@ function startCloudListener() {
       db = normalizeDb(data);
       localStorage.setItem(KEY, JSON.stringify(db));
       loadDraftFromDB();
-      render();
+      cloudLoaded = true;
+      if (!runAutoDue()) render();
     } else {
+      cloudLoaded = true;
       cloudRef.set(db);
     }
   });
@@ -2144,6 +2272,9 @@ window.submitPayDue = () => {
   } else {
     f.paid = Number(f.paid || 0) + amt;
   }
+  if (!f.date) f.date = dt;
+  if (!f.account) f.account = acc;
+  f.due = Math.max(0, Number(f.expected || 0) - Number(f.paid || 0));
 
   addTx('income', amt, acc, 'Tuition', `${f.group} - ${f.name} (${f.month})${extra > 0 ? ` [+₹${extra} Adv]` : ''}`, dt, { feeId: f.id, source: 'tuition' });
   save();
@@ -2172,8 +2303,10 @@ window.downloadTuitionBatchPDF = (batchName, studentName = null) => {
       if (unlogged > 0) {
         payParts.unshift(`${esc(fmtDate(f.date || '-'))}: <b>${money(unlogged)}</b> (${esc(f.account || '-')}) <small style="color:#64748b">(Previous)</small>`);
       }
-    } else {
+    } else if (Number(f.paid || 0) > 0) {
       payParts.push(`${esc(fmtDate(f.date || '-'))}: <b>${money(f.paid)}</b> (${esc(f.account || '-')})`);
+    } else {
+      payParts.push('<small style="color:#c73b3b"><b>Unpaid</b></small>');
     }
 
     if (f.note) {
@@ -2314,7 +2447,7 @@ window.renderTuitionStudentDetails = (batchName, studentName) => {
       <div class="tui-rec-info">
         <div class="tui-rec-student">${esc(x.month)}</div>
         ${parentLine}
-        <div class="tui-rec-meta">${x.date ? 'Paid: ' + esc(fmtDate(x.date)) : ''}${x.account ? ' • ' + esc(x.account) : ''}${x.note ? ' • ' + esc(x.note) : ''}</div>
+        <div class="tui-rec-meta">${[x.date ? 'Paid: ' + esc(fmtDate(x.date)) : '', x.account ? esc(x.account) : '', x.note ? esc(x.note) : ''].filter(Boolean).join(' • ')}</div>
       </div>
       <div class="tui-rec-right">
         <div class="tui-rec-amt">${money(x.paid)} / ${money(x.expected)}</div>
@@ -2370,6 +2503,14 @@ document.getElementById('saveFee').onclick = () => {
   const payDate = val('feeDate') || today();
   const payAcc = val('feeAccount');
   const userNote = val('feeNote').trim();
+
+  // Agar is period ka unpaid auto-due pehle se baitha tha, to duplicate hatane ke liye usse replace karein
+  db.fees = db.fees.filter(f => {
+    const isSameStudent = f.group === groupName && f.name === selectedStudent;
+    const isUnpaidAuto = f.autoDue === true && Number(f.paid || 0) === 0;
+    const overlaps = f.fromMonth && f.toMonth && (f.fromMonth < toM && fromM < f.toMonth);
+    return !(isSameStudent && isUnpaidAuto && overlaps);
+  });
 
   // Agar paid amount is mahine ki fee (expected) se zyada hai (e.g. 2500 > 1500)
   let remainingForCurrent = paid;
@@ -2880,6 +3021,7 @@ document.getElementById('importFile').onchange = async e => {
 document.getElementById('resetBtn').onclick = () => {
   if (confirm('Kya aap sure hain? Saara app data delete ho jayega.')) {
     db = fresh();
+    db.autoDueLog = { school: { [monthNow()]: true }, tuition: { [monthNow()]: true } };
     save();
     toast('App reset ho gaya');
   }
